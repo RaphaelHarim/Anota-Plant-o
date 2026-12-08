@@ -1,0 +1,298 @@
+// Anota Plantão — schema do banco (Fase 1: identidade, acesso, multi-tenancy, termos e auditoria).
+// Convenções em docs/database/02-modelagem.md.
+// Isolamento: tabelas com organization_id têm Row Level Security (ver migration init_rls).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // Migrations rodam com o papel dono das tabelas. Em runtime a aplicação usa
+  // DATABASE_URL (anota_app, sujeito a RLS) e SYSTEM_DATABASE_URL (anota_system).
+  url               = env("DATABASE_OWNER_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum RoleKey {
+  ADMIN
+  MANAGER
+  CLIENT
+  INFLUENCER
+}
+
+enum PermissionScope {
+  ALL
+  OWN
+}
+
+enum ClientType {
+  WEB
+  MOBILE
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+model Organization {
+  id        String             @id @default(uuid(7)) @db.Uuid
+  name      String
+  slug      String             @unique
+  status    OrganizationStatus @default(ACTIVE)
+  timezone  String             @default("America/Sao_Paulo")
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships     Membership[]
+  invitations     Invitation[]
+  sessions        Session[]
+  commercialTerms CommercialTerms[]
+  auditLogs       AuditLog[]
+
+  @@map("organizations")
+}
+
+model User {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  /// Sempre normalizado em minúsculas pela camada de validação.
+  email           String     @unique
+  name            String
+  passwordHash    String     @map("password_hash")
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  /// Preparado para MFA (TOTP), cifrado. Ativação prevista na Fase 10.
+  mfaSecretEnc    String?    @map("mfa_secret_enc")
+  lastLoginAt     DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships    Membership[]
+  sessions       Session[]
+  passwordResets PasswordReset[]
+  consents       Consent[]
+
+  @@map("users")
+}
+
+model Role {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  /// Papéis de sistema (globais, não editáveis). Papéis customizados por organização: fase futura.
+  key       RoleKey  @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  permissions RolePermission[]
+  memberships Membership[]
+  invitations Invitation[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String @id @default(uuid(7)) @db.Uuid
+  key         String @unique
+  description String
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String          @map("role_id") @db.Uuid
+  permissionId String          @map("permission_id") @db.Uuid
+  scope        PermissionScope
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Membership {
+  id                String           @id @default(uuid(7)) @db.Uuid
+  organizationId    String           @map("organization_id") @db.Uuid
+  userId            String           @map("user_id") @db.Uuid
+  roleId            String           @map("role_id") @db.Uuid
+  status            MembershipStatus @default(ACTIVE)
+  /// Incrementado a cada mudança de papel/status: invalida access tokens antigos.
+  permissionVersion Int              @default(1) @map("permission_version")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  sessions     Session[]
+
+  @@unique([organizationId, userId])
+  @@unique([organizationId, id])
+  @@index([userId])
+  @@map("memberships")
+}
+
+/// Uma sessão = um login em um dispositivo (família de refresh tokens).
+model Session {
+  id                String     @id @default(uuid(7)) @db.Uuid
+  organizationId    String     @map("organization_id") @db.Uuid
+  userId            String     @map("user_id") @db.Uuid
+  membershipId      String     @map("membership_id") @db.Uuid
+  clientType        ClientType @map("client_type")
+  userAgent         String?    @map("user_agent")
+  ipHash            String?    @map("ip_hash")
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt        DateTime   @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  /// Expiração deslizante (renovada a cada refresh).
+  expiresAt         DateTime   @map("expires_at") @db.Timestamptz(3)
+  /// Limite absoluto, independente de uso.
+  absoluteExpiresAt DateTime   @map("absolute_expires_at") @db.Timestamptz(3)
+  revokedAt         DateTime?  @map("revoked_at") @db.Timestamptz(3)
+  revokeReason      String?    @map("revoke_reason")
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  membership    Membership     @relation(fields: [organizationId, membershipId], references: [organizationId, id], onDelete: Restrict)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([organizationId])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  sessionId String    @map("session_id") @db.Uuid
+  /// SHA-256 do token opaco. O token em si nunca é armazenado.
+  tokenHash String    @unique @map("token_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Preenchido na rotação. Reuso de token com used_at != null revoga a sessão inteira.
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+model Invitation {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  email          String
+  roleId         String           @map("role_id") @db.Uuid
+  tokenHash      String           @unique @map("token_hash")
+  status         InvitationStatus @default(PENDING)
+  expiresAt      DateTime         @map("expires_at") @db.Timestamptz(3)
+  invitedById    String?          @map("invited_by_id") @db.Uuid
+  acceptedById   String?          @map("accepted_by_id") @db.Uuid
+  acceptedAt     DateTime?        @map("accepted_at") @db.Timestamptz(3)
+  revokedAt      DateTime?        @map("revoked_at") @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status])
+  @@index([organizationId, email])
+  @@map("invitations")
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+/// Termos comerciais versionados. Nunca editados após criados: nova versão = novo registro.
+model CommercialTerms {
+  id                            String   @id @default(uuid(7)) @db.Uuid
+  organizationId                String   @map("organization_id") @db.Uuid
+  version                       Int
+  effectiveFrom                 DateTime @map("effective_from") @db.Date
+  projectStartMonth             DateTime @map("project_start_month") @db.Date
+  projectDurationMonths         Int      @map("project_duration_months")
+  creatorsPerMonth              Int      @map("creators_per_month")
+  actionsPerCreatorPerMonth     Int      @map("actions_per_creator_per_month")
+  subscriptionGoal              Int      @map("subscription_goal")
+  managementFeeCents            Int      @map("management_fee_cents")
+  feePerActionCents             Int      @map("fee_per_action_cents")
+  commissionRateBps             Int      @map("commission_rate_bps")
+  commissionRenewalMonths       Int      @map("commission_renewal_months")
+  commissionDeductsPlatformFees Boolean  @map("commission_deducts_platform_fees")
+  attributionWindowDays         Int      @map("attribution_window_days")
+  commissionHoldDays            Int      @map("commission_hold_days")
+  cacIncludesCommissions        Boolean  @map("cac_includes_commissions")
+  currency                      String   @default("BRL") @db.Char(3)
+  notes                         String?
+  createdById                   String?  @map("created_by_id") @db.Uuid
+  createdAt                     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, version])
+  @@unique([organizationId, effectiveFrom])
+  @@map("commercial_terms")
+}
+
+model Consent {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  purpose   String
+  version   String
+  grantedAt DateTime  @default(now()) @map("granted_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, purpose])
+  @@map("consents")
+}
+
+/// Append-only (UPDATE/DELETE bloqueados por trigger e por permissões do banco).
+model AuditLog {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  /// null apenas para eventos de plataforma sem organização (ex.: login falho de e-mail inexistente).
+  organizationId String?  @map("organization_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  action         String
+  entityType     String?  @map("entity_type")
+  entityId       String?  @map("entity_id")
+  before         Json?
+  after          Json?
+  metadata       Json?
+  ipHash         String?  @map("ip_hash")
+  requestId      String?  @map("request_id")
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, occurredAt])
+  @@index([organizationId, entityType, entityId])
+  @@map("audit_logs")
+}

@@ -1,0 +1,24 @@
+/** Códigos de erro estáveis retornados pela API em `application/problem+json`. */
+export const ERROR_CODES = [
+  'VALIDATION_FAILED',
+  'UNAUTHENTICATED',
+  'INVALID_CREDENTIALS',
+  'SESSION_EXPIRED',
+  'SESSION_REVOKED',
+  'TOKEN_REUSE_DETECTED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'CONFLICT',
+  'RATE_LIMITED',
+  'CSRF_FAILED',
+  'INVITATION_INVALID',
+  'TOKEN_INVALID',
+  'INVITATION_EMAIL_MISMATCH',
+  'ORGANIZATION_INACTIVE',
+  'NO_ACTIVE_MEMBERSHIP',
+  'TERMS_EFFECTIVE_DATE_INVALID',
+  'CANNOT_MODIFY_SELF',
+  'LAST_ADMIN',
+  'INTERNAL_ERROR',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];

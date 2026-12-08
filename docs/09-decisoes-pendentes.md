@@ -1,8 +1,8 @@
-# Decisões pendentes para validação
+# Decisões de negócio (D1–D16)
 
-Itens que precisam de resposta do cliente. Para cada um há uma **proposta padrão**; se aprovada, sigo com ela.
+> **Status (08/12/2026): propostas padrão aprovadas pelo cliente.** Os valores de D1–D7 estão implementados como termos comerciais versionados (`commercial_terms`) e podem ser alterados por um Administrador criando uma nova versão — o histórico nunca é reescrito. D13 e D16 continuam dependendo de informações externas.
 
-| # | Pergunta | Proposta padrão | Bloqueia |
+| # | Pergunta | Decisão (proposta padrão aprovada) | Impacta |
 |---|---|---|---|
 | D1 | A comissão de 20% incide só na **primeira cobrança** do assinante ou também nas **renovações**? Por quanto tempo? | Primeira cobrança + renovações dentro de 12 meses da assinatura atribuída (configurável) | Fase 8 |
 | D2 | "Receita líquida elegível" desconta taxas da loja/gateway e impostos? | Desconta taxas de meio de pagamento/loja informadas pela API e reembolsos/estornos; não desconta impostos (configurável) | Fase 8 |

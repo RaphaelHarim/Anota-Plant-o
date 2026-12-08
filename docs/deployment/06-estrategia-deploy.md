@@ -32,6 +32,9 @@ Critério: serviços **gerenciados** para reduzir operação de uma equipe peque
 
 ## 10.3 Docker
 
+> **Implementado (Fase 1):** `infrastructure/docker/api.Dockerfile` com *targets* `runtime` (API) e `migrate` (job de release: `prisma migrate deploy` + catálogo RBAC). Em produção o deploy executa primeiro o job `migrate` com `DATABASE_OWNER_URL` e depois a API com `DATABASE_URL` (anota_app) e `SYSTEM_DATABASE_URL` (anota_system). Os três papéis de banco devem ser provisionados no PostgreSQL gerenciado (ver `infrastructure/docker/postgres/init-roles.sh` como referência).
+
+
 - `infrastructure/docker/api.Dockerfile`: multi-stage, Node LTS slim, usuário não-root, `pnpm deploy --prod`, `prisma generate`, healthcheck.
 - `docker-compose.yml` (local): `postgres`, `redis`, `minio` (S3 local), `mailpit` (e-mail local), `api`, `worker`, `web`.
 - Imagens versionadas pelo SHA do commit; escaneadas (Trivy) no CI.

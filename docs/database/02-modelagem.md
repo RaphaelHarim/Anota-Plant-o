@@ -8,6 +8,16 @@ PostgreSQL 16 + Prisma ORM. Convenções:
 - Valores monetários: `*_cents bigint` + `currency char(3) default 'BRL'`.
 - Enums do Postgres para estados; transições validadas em `packages/domain` (máquinas de estado) e no service.
 
+> **Implementação (Fase 1):** tabelas de identidade, acesso, termos, consentimentos e auditoria estão em `apps/api/prisma/schema.prisma` e nas migrations `init` e `security_rls`. Ajustes em relação ao planejamento: papéis de sistema são globais (sem `organization_id`); refresh tokens ficam em `refresh_tokens` (uma linha por token, agrupadas por sessão) para rotação e detecção de reuso.
+
+### Papéis de banco
+
+| Papel | Uso | Privilégios |
+|---|---|---|
+| `anota_owner` | Migrations e seed do catálogo | Dono das tabelas; sujeito a `FORCE ROW LEVEL SECURITY` (não enxerga dados de tenant) |
+| `anota_app` | Toda requisição de negócio | DML mínimo por tabela; **sujeito a RLS**; sem acesso a `refresh_tokens` e `password_resets`; `audit_logs` e `commercial_terms` só `SELECT/INSERT` |
+| `anota_system` | Login, refresh, convites, recuperação de senha, bootstrap | `BYPASSRLS`, sem DDL e sem `DELETE` |
+
 ## 4.1 Estratégia multi-tenant
 
 Modelo **banco compartilhado, esquema compartilhado, coluna `organization_id`**, com defesa em profundidade:

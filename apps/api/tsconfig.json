@@ -1,0 +1,12 @@
+{
+  "extends": "@anota/config/tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "types": ["node", "jest"],
+    "baseUrl": ".",
+    "isolatedModules": true
+  },
+  "include": ["src", "test", "prisma", "scripts"]
+}

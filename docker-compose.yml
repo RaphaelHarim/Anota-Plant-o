@@ -1,0 +1,67 @@
+# Ambiente local completo: PostgreSQL, Redis, Mailpit (e-mail) e API.
+#   cp apps/api/.env.example apps/api/.env   # e gere as chaves: pnpm --filter @anota/api keys:generate
+#   docker compose up -d --build
+# Mailpit (caixa de e-mails de teste): http://localhost:8025
+name: anota-plantao
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_dev_password}
+      APP_DB_NAME: anota
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/docker/postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d anota"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+
+  # Aplica migrations e sincroniza o catálogo RBAC, depois encerra.
+  migrate:
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile }
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/cli/seed-catalog.js"]
+    environment:
+      DATABASE_OWNER_URL: postgresql://anota_owner:owner_dev_password@postgres:5432/anota
+      SHADOW_DATABASE_URL: postgresql://anota_owner:owner_dev_password@postgres:5432/anota_shadow
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., dockerfile: infrastructure/docker/api.Dockerfile }
+    env_file: [apps/api/.env]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://anota_app:app_dev_password@postgres:5432/anota
+      SYSTEM_DATABASE_URL: postgresql://anota_system:system_dev_password@postgres:5432/anota
+      DATABASE_OWNER_URL: ""
+      REDIS_URL: redis://redis:6379/0
+      SMTP_URL: smtp://mailpit:1025
+      EMAIL_TRANSPORT: smtp
+    ports: ["3333:3333"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
